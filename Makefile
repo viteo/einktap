@@ -1,6 +1,6 @@
-APP_NAME     := mini_epaper
-PKG_NAME     := com.example.miniepaper
-MIN_SDK      := 26
+APP_NAME     := einktap
+PKG_NAME     := com.example.einktap
+MIN_SDK      := 29
 TARGET_SDK   := 35
 
 # Pinned standalone tool versions (see tools/LatestVersions.java or Google Maven / repository2-3.xml)
@@ -39,7 +39,7 @@ ANDROID_JAR  := $(TOOLS_DIR)/android.jar
 MAVEN_BASE   := https://dl.google.com/dl/android/maven2
 REPO_BASE    := https://dl.google.com/android/repository
 
-JAVA_SRCS    := $(wildcard $(SRC_DIR)/*.java)
+JAVA_SRCS    := $(wildcard $(SRC_DIR)/*.java $(SRC_DIR)/*/*.java $(SRC_DIR)/*/*/*.java)
 
 .PHONY: all fetch install run clean distclean
 
