@@ -15,6 +15,7 @@ import android.view.ViewGroup;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
@@ -45,7 +46,10 @@ public class MainActivity extends Activity {
 
     private NfcAdapter nfc;
     private ImageView preview;
+    private CropView cropView;
+    private Button crop;
     private TextView status;
+    private Bitmap source;
     private EinkImage lastImage;
     private Uri lastUri;
 
@@ -61,6 +65,7 @@ public class MainActivity extends Activity {
         pick.setOnClickListener(v -> pickImage());
 
         status = new TextView(this);
+        status.setMinLines(3);
         status.setText("Pick an image to preview it on " + device.profile().name());
 
         Spinner devicePicker = new Spinner(this);
@@ -93,14 +98,41 @@ public class MainActivity extends Activity {
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
         preview.setBackgroundColor(0xFF888888);
 
+        cropView = new CropView(this);
+        cropView.setVisibility(View.GONE);
+
+        crop = new Button(this);
+        crop.setText("Crop");
+        crop.setEnabled(false);
+        crop.setOnClickListener(v -> {
+            if (cropView.getVisibility() == View.VISIBLE) {
+                applyCrop();
+            } else {
+                startCrop();
+            }
+        });
+
+        FrameLayout previewSlot = new FrameLayout(this);
+        previewSlot.addView(preview, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        previewSlot.addView(cropView, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        buttons.addView(pick, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        buttons.addView(crop, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true); // keep content below the status bar
-        root.addView(devicePicker);
-        root.addView(pick);
         root.addView(status);
-        root.addView(preview, new LinearLayout.LayoutParams(
+        root.addView(previewSlot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+        root.addView(devicePicker);
+        root.addView(buttons);
         setContentView(root);
     }
 
@@ -189,24 +221,57 @@ public class MainActivity extends Activity {
 
     private void showPreview(Uri uri) {
         lastUri = uri;
+        exitCrop();
         try {
-            Bitmap source = decode(uri);
-            if (source == null) {
+            Bitmap decoded = decode(uri);
+            if (decoded == null) {
                 status.setText("Could not read the image");
                 return;
             }
-            Bitmap fitted = fit(source, device.profile().width(), device.profile().height());
-            EinkImage image = Dither.floydSteinberg(fitted, device.profile().palette());
-            lastImage = image;
-
-            BitmapDrawable drawable = new BitmapDrawable(getResources(), image.toBitmap());
-            drawable.setFilterBitmap(false); // show the panel pixels exactly
-            preview.setImageDrawable(drawable);
-            status.setText(device.profile().name() + "  " + device.profile().width() + "x"
-                    + device.profile().height() + "  " + device.profile().palette().name());
+            source = decoded;
+            render(source);
         } catch (IOException e) {
             status.setText("Could not read the image: " + e.getMessage());
         }
+    }
+
+    /** Dithers the image for the current panel and shows it. */
+    private void render(Bitmap image) {
+        Bitmap fitted = fit(image, device.profile().width(), device.profile().height());
+        EinkImage eink = Dither.floydSteinberg(fitted, device.profile().palette());
+        lastImage = eink;
+
+        BitmapDrawable drawable = new BitmapDrawable(getResources(), eink.toBitmap());
+        drawable.setFilterBitmap(false); // show the panel pixels exactly
+        preview.setImageDrawable(drawable);
+        status.setText(device.profile().name() + "  " + device.profile().width() + "x"
+                + device.profile().height() + "  " + device.profile().palette().name());
+        crop.setEnabled(true);
+    }
+
+    private void startCrop() {
+        if (source == null) {
+            return;
+        }
+        cropView.setBitmap(source, device.profile().width(), device.profile().height());
+        preview.setVisibility(View.GONE);
+        cropView.setVisibility(View.VISIBLE);
+        crop.setText("Apply crop");
+        status.setText("Drag to move, pinch to zoom");
+    }
+
+    private void applyCrop() {
+        render(cropView.crop());
+        exitCrop();
+    }
+
+    private void exitCrop() {
+        if (cropView.getVisibility() != View.VISIBLE) {
+            return;
+        }
+        cropView.setVisibility(View.GONE);
+        preview.setVisibility(View.VISIBLE);
+        crop.setText("Crop");
     }
 
     /** Decodes the image, downsampled so a big photo does not exhaust memory. */
@@ -217,9 +282,10 @@ public class MainActivity extends Activity {
             BitmapFactory.decodeStream(in, null, bounds);
         }
 
+        // Keep 4x panel resolution so a zoomed-in crop still fills the panel with detail.
         int sample = 1;
-        while (bounds.outWidth / (sample * 2) >= device.profile().width()
-                && bounds.outHeight / (sample * 2) >= device.profile().height()) {
+        while (bounds.outWidth / (sample * 2) >= device.profile().width() * 4
+                && bounds.outHeight / (sample * 2) >= device.profile().height() * 4) {
             sample *= 2;
         }
 
