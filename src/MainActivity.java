@@ -4,12 +4,15 @@ import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Matrix;
 import android.graphics.drawable.BitmapDrawable;
+import android.media.ExifInterface;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.NfcManager;
 import android.nfc.Tag;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.AdapterView;
@@ -48,10 +51,13 @@ public class MainActivity extends Activity {
     private ImageView preview;
     private CropView cropView;
     private Button crop;
+    private LinearLayout deviceRow;
+    private LinearLayout ditherRow;
+    private Dither.Method ditherMethod = Dither.Method.FLOYD_STEINBERG;
     private TextView status;
     private Bitmap source;
+    private Bitmap lastInput;
     private EinkImage lastImage;
-    private Uri lastUri;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,32 +73,6 @@ public class MainActivity extends Activity {
         status = new TextView(this);
         status.setMinLines(3);
         status.setText("Pick an image to preview it on " + device.profile().name());
-
-        Spinner devicePicker = new Spinner(this);
-        String[] names = new String[devices.length];
-        for (int i = 0; i < devices.length; i++) {
-            names[i] = devices[i].profile().name();
-        }
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
-                android.R.layout.simple_spinner_item, names);
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
-        devicePicker.setAdapter(adapter);
-        devicePicker.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
-            @Override
-            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
-                device = devices[position];
-                lastImage = null;
-                if (lastUri != null) {
-                    showPreview(lastUri);
-                } else {
-                    status.setText("Pick an image to preview it on " + device.profile().name());
-                }
-            }
-
-            @Override
-            public void onNothingSelected(AdapterView<?> parent) {
-            }
-        });
 
         preview = new ImageView(this);
         preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -111,6 +91,46 @@ public class MainActivity extends Activity {
                 startCrop();
             }
         });
+
+        String[] names = new String[devices.length];
+        for (int i = 0; i < devices.length; i++) {
+            names[i] = devices[i].profile().name();
+        }
+        Spinner devicePicker = spinner(names, new AdapterView.OnItemSelectedListener() {            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                device = devices[position];
+                lastImage = null;
+                if (cropView.getVisibility() == View.VISIBLE) {
+                    cropView.setBitmap(source, device.profile().width(), device.profile().height());
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        deviceRow = labeled("Display", devicePicker);
+        deviceRow.setVisibility(View.GONE); // only shown while cropping
+
+        Dither.Method[] methods = Dither.Method.values();
+        String[] methodNames = new String[methods.length];
+        for (int i = 0; i < methods.length; i++) {
+            methodNames[i] = methods[i].label;
+        }
+        Spinner ditherPicker = spinner(methodNames, new AdapterView.OnItemSelectedListener() {
+            @Override
+            public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
+                ditherMethod = methods[position];
+                if (lastInput != null) {
+                    render(lastInput);
+                }
+            }
+
+            @Override
+            public void onNothingSelected(AdapterView<?> parent) {
+            }
+        });
+        ditherRow = labeled("Algorithm", ditherPicker);
 
         FrameLayout previewSlot = new FrameLayout(this);
         previewSlot.addView(preview, new FrameLayout.LayoutParams(
@@ -131,9 +151,34 @@ public class MainActivity extends Activity {
         root.addView(status);
         root.addView(previewSlot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-        root.addView(devicePicker);
+        root.addView(deviceRow);
+        root.addView(ditherRow);
         root.addView(buttons);
         setContentView(root);
+    }
+
+    private Spinner spinner(String[] items, AdapterView.OnItemSelectedListener listener) {
+        Spinner spinner = new Spinner(this);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this,
+                android.R.layout.simple_spinner_item, items);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setOnItemSelectedListener(listener);
+        return spinner;
+    }
+
+    /** One control row: a label followed by the view, which takes the rest of the width. */
+    private LinearLayout labeled(String label, View view) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setPadding(0, 0, Math.round(8 * getResources().getDisplayMetrics().density), 0);
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(text);
+        row.addView(view, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        return row;
     }
 
     @Override
@@ -215,13 +260,11 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == PICK_IMAGE && resultCode == RESULT_OK && data != null) {
-            showPreview(data.getData());
+            openImage(data.getData());
         }
     }
 
-    private void showPreview(Uri uri) {
-        lastUri = uri;
-        exitCrop();
+    private void openImage(Uri uri) {
         try {
             Bitmap decoded = decode(uri);
             if (decoded == null) {
@@ -229,7 +272,8 @@ public class MainActivity extends Activity {
                 return;
             }
             source = decoded;
-            render(source);
+            lastImage = null;
+            startCrop();
         } catch (IOException e) {
             status.setText("Could not read the image: " + e.getMessage());
         }
@@ -237,8 +281,9 @@ public class MainActivity extends Activity {
 
     /** Dithers the image for the current panel and shows it. */
     private void render(Bitmap image) {
+        lastInput = image;
         Bitmap fitted = fit(image, device.profile().width(), device.profile().height());
-        EinkImage eink = Dither.floydSteinberg(fitted, device.profile().palette());
+        EinkImage eink = Dither.dither(fitted, device.profile().palette(), ditherMethod);
         lastImage = eink;
 
         BitmapDrawable drawable = new BitmapDrawable(getResources(), eink.toBitmap());
@@ -246,35 +291,29 @@ public class MainActivity extends Activity {
         preview.setImageDrawable(drawable);
         status.setText(device.profile().name() + "  " + device.profile().width() + "x"
                 + device.profile().height() + "  " + device.profile().palette().name());
-        crop.setEnabled(true);
     }
 
     private void startCrop() {
-        if (source == null) {
-            return;
-        }
         cropView.setBitmap(source, device.profile().width(), device.profile().height());
-        preview.setVisibility(View.GONE);
         cropView.setVisibility(View.VISIBLE);
+        preview.setVisibility(View.GONE);
+        ditherRow.setVisibility(View.GONE);
+        deviceRow.setVisibility(View.VISIBLE);
+        crop.setEnabled(true);
         crop.setText("Apply crop");
         status.setText("Drag to move, pinch to zoom");
     }
 
     private void applyCrop() {
         render(cropView.crop());
-        exitCrop();
-    }
-
-    private void exitCrop() {
-        if (cropView.getVisibility() != View.VISIBLE) {
-            return;
-        }
         cropView.setVisibility(View.GONE);
         preview.setVisibility(View.VISIBLE);
+        deviceRow.setVisibility(View.GONE);
+        ditherRow.setVisibility(View.VISIBLE);
         crop.setText("Crop");
     }
 
-    /** Decodes the image, downsampled so a big photo does not exhaust memory. */
+    /** Decodes the image, downsampled so a big photo does not exhaust memory, and upright. */
     private Bitmap decode(Uri uri) throws IOException {
         BitmapFactory.Options bounds = new BitmapFactory.Options();
         bounds.inJustDecodeBounds = true;
@@ -291,8 +330,54 @@ public class MainActivity extends Activity {
 
         BitmapFactory.Options options = new BitmapFactory.Options();
         options.inSampleSize = sample;
+        Bitmap bitmap;
         try (InputStream in = getContentResolver().openInputStream(uri)) {
-            return BitmapFactory.decodeStream(in, null, options);
+            bitmap = BitmapFactory.decodeStream(in, null, options);
+        }
+        return bitmap == null ? null : upright(uri, bitmap);
+    }
+
+    /** Cameras store rotation in EXIF; apply it so the image matches the gallery. */
+    private Bitmap upright(Uri uri, Bitmap bitmap) {
+        Matrix matrix = new Matrix();
+        switch (orientation(uri)) {
+            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
+                matrix.setScale(-1, 1);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_180:
+                matrix.setRotate(180);
+                break;
+            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
+                matrix.setRotate(180);
+                matrix.postScale(-1, 1);
+                break;
+            case ExifInterface.ORIENTATION_TRANSPOSE:
+                matrix.setRotate(90);
+                matrix.postScale(-1, 1);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_90:
+                matrix.setRotate(90);
+                break;
+            case ExifInterface.ORIENTATION_TRANSVERSE:
+                matrix.setRotate(-90);
+                matrix.postScale(-1, 1);
+                break;
+            case ExifInterface.ORIENTATION_ROTATE_270:
+                matrix.setRotate(-90);
+                break;
+            default:
+                return bitmap;
+        }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(),
+                matrix, true);
+    }
+
+    private int orientation(Uri uri) {
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            return new ExifInterface(in).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
+        } catch (IOException e) {
+            return ExifInterface.ORIENTATION_NORMAL; // no EXIF data; already upright
         }
     }
 
