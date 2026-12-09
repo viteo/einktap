@@ -2,11 +2,9 @@ package com.example.einktap;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
-import android.graphics.Matrix;
 import android.graphics.drawable.BitmapDrawable;
-import android.media.ExifInterface;
 import android.net.Uri;
 import android.nfc.NfcAdapter;
 import android.nfc.NfcManager;
@@ -31,10 +29,10 @@ import com.example.einktap.devices.WaveshareNfcB;
 import com.example.einktap.devices.WaveshareProfileB;
 import com.example.einktap.image.Dither;
 import com.example.einktap.image.EinkImage;
+import com.example.einktap.image.ImageLoader;
 import com.example.einktap.transport.Link;
 
 import java.io.IOException;
-import java.io.InputStream;
 
 public class MainActivity extends Activity {
     private static final int PICK_IMAGE = 1;
@@ -48,6 +46,7 @@ public class MainActivity extends Activity {
     private EinkDevice device = devices[0];
 
     private NfcAdapter nfc;
+    private SharedPreferences prefs;
     private ImageView preview;
     private CropView cropView;
     private Button crop;
@@ -63,6 +62,22 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getActionBar().hide(); // the DayNight theme has an action bar; we don't need one
+
+        prefs = getSharedPreferences("einktap", MODE_PRIVATE);
+        int deviceIndex = 0;
+        String savedDevice = prefs.getString("device", null);
+        for (int i = 0; i < devices.length; i++) {
+            if (devices[i].profile().name().equals(savedDevice)) {
+                deviceIndex = i;
+            }
+        }
+        device = devices[deviceIndex];
+        String savedDither = prefs.getString("dither", null);
+        for (Dither.Method method : Dither.Method.values()) {
+            if (method.name().equals(savedDither)) {
+                ditherMethod = method;
+            }
+        }
 
         nfc = getSystemService(NfcManager.class).getDefaultAdapter();
 
@@ -99,6 +114,7 @@ public class MainActivity extends Activity {
         Spinner devicePicker = spinner(names, new AdapterView.OnItemSelectedListener() {            @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 device = devices[position];
+                prefs.edit().putString("device", device.profile().name()).apply();
                 lastImage = null;
                 if (cropView.getVisibility() == View.VISIBLE) {
                     cropView.setBitmap(source, device.profile().width(), device.profile().height());
@@ -111,6 +127,7 @@ public class MainActivity extends Activity {
         });
         deviceRow = labeled("Display", devicePicker);
         deviceRow.setVisibility(View.GONE); // only shown while cropping
+        devicePicker.setSelection(deviceIndex);
 
         Dither.Method[] methods = Dither.Method.values();
         String[] methodNames = new String[methods.length];
@@ -121,6 +138,7 @@ public class MainActivity extends Activity {
             @Override
             public void onItemSelected(AdapterView<?> parent, View view, int position, long id) {
                 ditherMethod = methods[position];
+                prefs.edit().putString("dither", ditherMethod.name()).apply();
                 if (lastInput != null) {
                     render(lastInput);
                 }
@@ -131,6 +149,7 @@ public class MainActivity extends Activity {
             }
         });
         ditherRow = labeled("Algorithm", ditherPicker);
+        ditherPicker.setSelection(ditherMethod.ordinal());
 
         FrameLayout previewSlot = new FrameLayout(this);
         previewSlot.addView(preview, new FrameLayout.LayoutParams(
@@ -266,7 +285,9 @@ public class MainActivity extends Activity {
 
     private void openImage(Uri uri) {
         try {
-            Bitmap decoded = decode(uri);
+            // 4x headroom so a zoomed-in crop still fills the panel with detail.
+            Bitmap decoded = ImageLoader.load(getContentResolver(), uri,
+                    device.profile().width() * 4, device.profile().height() * 4);
             if (decoded == null) {
                 status.setText("Could not read the image");
                 return;
@@ -311,74 +332,6 @@ public class MainActivity extends Activity {
         deviceRow.setVisibility(View.GONE);
         ditherRow.setVisibility(View.VISIBLE);
         crop.setText("Crop");
-    }
-
-    /** Decodes the image, downsampled so a big photo does not exhaust memory, and upright. */
-    private Bitmap decode(Uri uri) throws IOException {
-        BitmapFactory.Options bounds = new BitmapFactory.Options();
-        bounds.inJustDecodeBounds = true;
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            BitmapFactory.decodeStream(in, null, bounds);
-        }
-
-        // Keep 4x panel resolution so a zoomed-in crop still fills the panel with detail.
-        int sample = 1;
-        while (bounds.outWidth / (sample * 2) >= device.profile().width() * 4
-                && bounds.outHeight / (sample * 2) >= device.profile().height() * 4) {
-            sample *= 2;
-        }
-
-        BitmapFactory.Options options = new BitmapFactory.Options();
-        options.inSampleSize = sample;
-        Bitmap bitmap;
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            bitmap = BitmapFactory.decodeStream(in, null, options);
-        }
-        return bitmap == null ? null : upright(uri, bitmap);
-    }
-
-    /** Cameras store rotation in EXIF; apply it so the image matches the gallery. */
-    private Bitmap upright(Uri uri, Bitmap bitmap) {
-        Matrix matrix = new Matrix();
-        switch (orientation(uri)) {
-            case ExifInterface.ORIENTATION_FLIP_HORIZONTAL:
-                matrix.setScale(-1, 1);
-                break;
-            case ExifInterface.ORIENTATION_ROTATE_180:
-                matrix.setRotate(180);
-                break;
-            case ExifInterface.ORIENTATION_FLIP_VERTICAL:
-                matrix.setRotate(180);
-                matrix.postScale(-1, 1);
-                break;
-            case ExifInterface.ORIENTATION_TRANSPOSE:
-                matrix.setRotate(90);
-                matrix.postScale(-1, 1);
-                break;
-            case ExifInterface.ORIENTATION_ROTATE_90:
-                matrix.setRotate(90);
-                break;
-            case ExifInterface.ORIENTATION_TRANSVERSE:
-                matrix.setRotate(-90);
-                matrix.postScale(-1, 1);
-                break;
-            case ExifInterface.ORIENTATION_ROTATE_270:
-                matrix.setRotate(-90);
-                break;
-            default:
-                return bitmap;
-        }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.getWidth(), bitmap.getHeight(),
-                matrix, true);
-    }
-
-    private int orientation(Uri uri) {
-        try (InputStream in = getContentResolver().openInputStream(uri)) {
-            return new ExifInterface(in).getAttributeInt(
-                    ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL);
-        } catch (IOException e) {
-            return ExifInterface.ORIENTATION_NORMAL; // no EXIF data; already upright
-        }
     }
 
     /** Scales the image to cover the panel and crops the middle. */
