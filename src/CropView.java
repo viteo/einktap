@@ -66,6 +66,13 @@ public final class CropView extends View {
         update();
     }
 
+    /** Empties the crop surface. */
+    public void clear() {
+        bitmap = null;
+        initialized = false;
+        invalidate();
+    }
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);

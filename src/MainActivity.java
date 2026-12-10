@@ -1,8 +1,10 @@
 package com.example.einktap;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.drawable.BitmapDrawable;
 import android.net.Uri;
@@ -10,6 +12,7 @@ import android.nfc.NfcAdapter;
 import android.nfc.NfcManager;
 import android.nfc.Tag;
 import android.os.Bundle;
+import android.provider.OpenableColumns;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -24,6 +27,7 @@ import android.widget.TextView;
 
 import com.example.einktap.devices.EinkDevice;
 import com.example.einktap.devices.ImagotagGL340;
+import com.example.einktap.devices.OtaDevice;
 import com.example.einktap.devices.VidabaySnap;
 import com.example.einktap.devices.WaveshareNfcB;
 import com.example.einktap.devices.WaveshareProfileB;
@@ -32,10 +36,13 @@ import com.example.einktap.image.EinkImage;
 import com.example.einktap.image.ImageLoader;
 import com.example.einktap.transport.Link;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 
 public class MainActivity extends Activity {
     private static final int PICK_IMAGE = 1;
+    private static final int PICK_FIRMWARE = 2;
 
     // The devices we support; the spinner picks one.
     private final EinkDevice[] devices = {
@@ -50,6 +57,7 @@ public class MainActivity extends Activity {
     private ImageView preview;
     private CropView cropView;
     private Button crop;
+    private Button firmware;
     private LinearLayout deviceRow;
     private LinearLayout ditherRow;
     private Dither.Method ditherMethod = Dither.Method.FLOYD_STEINBERG;
@@ -57,6 +65,7 @@ public class MainActivity extends Activity {
     private Bitmap source;
     private Bitmap lastInput;
     private EinkImage lastImage;
+    private byte[] pendingFirmware;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -107,6 +116,11 @@ public class MainActivity extends Activity {
             }
         });
 
+        firmware = new Button(this);
+        firmware.setText("Firmware");
+        firmware.setVisibility(View.GONE);
+        firmware.setOnClickListener(v -> pickFirmware());
+
         String[] names = new String[devices.length];
         for (int i = 0; i < devices.length; i++) {
             names[i] = devices[i].profile().name();
@@ -117,6 +131,7 @@ public class MainActivity extends Activity {
                 prefs.edit().putString("device", device.profile().name()).apply();
                 lastImage = null;
                 if (cropView.getVisibility() == View.VISIBLE) {
+                    firmware.setVisibility(device instanceof OtaDevice ? View.VISIBLE : View.GONE);
                     cropView.setBitmap(source, device.profile().width(), device.profile().height());
                 }
             }
@@ -164,10 +179,17 @@ public class MainActivity extends Activity {
         buttons.addView(crop, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.addView(status, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        top.addView(firmware, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setFitsSystemWindows(true); // keep content below the status bar
-        root.addView(status);
+        root.addView(top);
         root.addView(previewSlot, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         root.addView(deviceRow);
@@ -219,6 +241,10 @@ public class MainActivity extends Activity {
 
     /** Called on a background thread whenever a tag is held near the phone. */
     private void onTagDiscovered(Tag tag) {
+        if (pendingFirmware != null) {
+            flashFirmware(tag);
+            return;
+        }
         StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
         message.append('\n').append(techNames(tag));
 
@@ -244,6 +270,26 @@ public class MainActivity extends Activity {
 
     private void showStatus(String text) {
         runOnUiThread(() -> status.setText(text));
+    }
+
+    /** Flashes the armed firmware on the tag; runs on the NFC callback thread. */
+    private void flashFirmware(Tag tag) {
+        StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
+        byte[] bytes = pendingFirmware;
+        pendingFirmware = null; // one shot: never flash twice by accident
+        try (Link link = device.open(tag)) {
+            if (link == null) {
+                message.append("\nThis tag does not match ").append(device.profile().name());
+            } else {
+                ((OtaDevice) device).sendFirmware(link, bytes, (percent, text) ->
+                        showStatus("Firmware " + percent + "%\n" + text));
+                message.append("\nFirmware sent; the label reboots");
+            }
+        } catch (IOException e) {
+            message.append('\n').append(e.getMessage());
+        }
+        showStatus(message.toString());
+        runOnUiThread(this::leaveCrop);
     }
 
     private static String techNames(Tag tag) {
@@ -275,15 +321,83 @@ public class MainActivity extends Activity {
         startActivityForResult(intent, PICK_IMAGE);
     }
 
+    private void pickFirmware() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*"); // .bin files have no reliable MIME type
+        startActivityForResult(intent, PICK_FIRMWARE);
+    }
+
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK && data != null) {
+        if (resultCode != RESULT_OK || data == null) {
+            return;
+        }
+        if (requestCode == PICK_IMAGE) {
             openImage(data.getData());
+        } else if (requestCode == PICK_FIRMWARE) {
+            onFirmwarePicked(data.getData());
         }
     }
 
+    private void onFirmwarePicked(Uri uri) {
+        int max = ((OtaDevice) device).maxFirmwareSize();
+        byte[] bytes;
+        try (InputStream in = getContentResolver().openInputStream(uri)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while (out.size() <= max && (read = in.read(buffer)) > 0) {
+                out.write(buffer, 0, read);
+            }
+            bytes = out.toByteArray();
+        } catch (IOException e) {
+            status.setText("Could not read the firmware: " + e.getMessage());
+            return;
+        }
+        if (bytes.length == 0 || bytes.length > max) {
+            status.setText("Invalid firmware: " + bytes.length + " bytes (max " + max + ")");
+            return;
+        }
+        String name = displayName(uri);
+        new AlertDialog.Builder(this)
+                .setTitle("Flash firmware?")
+                .setMessage(name + "\n" + bytes.length + " bytes\n\n"
+                        + "The label reboots after flashing.")
+                .setPositiveButton("Flash", (dialog, which) -> armFirmware(bytes, name))
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    /** Arms a one-shot firmware transfer: the next tag tap flashes it. */
+    private void armFirmware(byte[] bytes, String name) {
+        pendingFirmware = bytes;
+        source = null;
+        lastInput = null;
+        lastImage = null;
+        preview.setImageDrawable(null);
+        cropView.clear();
+        deviceRow.setVisibility(View.GONE);
+        crop.setEnabled(false);
+        status.setText("Firmware armed: " + name + " (" + bytes.length + " bytes)\n"
+                + "Hold the tag near the phone to flash it.");
+    }
+
+    private String displayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(uri, null, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int column = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (column >= 0) {
+                    return cursor.getString(column);
+                }
+            }
+        }
+        return uri.getLastPathSegment();
+    }
+
     private void openImage(Uri uri) {
+        pendingFirmware = null;
         try {
             // 4x headroom so a zoomed-in crop still fills the panel with detail.
             Bitmap decoded = ImageLoader.load(getContentResolver(), uri,
@@ -316,22 +430,32 @@ public class MainActivity extends Activity {
 
     private void startCrop() {
         cropView.setBitmap(source, device.profile().width(), device.profile().height());
+        crop.setEnabled(true);
+        enterCrop();
+        status.setText("Drag to move, pinch to zoom");
+    }
+
+    private void enterCrop() {
         cropView.setVisibility(View.VISIBLE);
         preview.setVisibility(View.GONE);
         ditherRow.setVisibility(View.GONE);
         deviceRow.setVisibility(View.VISIBLE);
-        crop.setEnabled(true);
+        firmware.setVisibility(device instanceof OtaDevice ? View.VISIBLE : View.GONE);
         crop.setText("Apply crop");
-        status.setText("Drag to move, pinch to zoom");
     }
 
-    private void applyCrop() {
-        render(cropView.crop());
+    private void leaveCrop() {
         cropView.setVisibility(View.GONE);
         preview.setVisibility(View.VISIBLE);
         deviceRow.setVisibility(View.GONE);
         ditherRow.setVisibility(View.VISIBLE);
+        firmware.setVisibility(View.GONE);
         crop.setText("Crop");
+    }
+
+    private void applyCrop() {
+        render(cropView.crop());
+        leaveCrop();
     }
 
     /** Scales the image to cover the panel and crops the middle. */

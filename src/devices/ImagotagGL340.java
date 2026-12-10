@@ -20,7 +20,7 @@ import java.util.List;
  * <p>Images are sent over the NTAG SRAM pass-through as 64-byte frames
  * (BEGIN, DATA..., END). See the firmware's PROTOCOL.md.
  */
-public final class ImagotagGL340 implements EinkDevice {
+public final class ImagotagGL340 implements EinkDevice, OtaDevice {
     private static final DeviceProfile PROFILE =
             new DeviceProfile("Imagotag GL340", 400, 300, Palette.BWR);
 
@@ -28,6 +28,12 @@ public final class ImagotagGL340 implements EinkDevice {
     private static final int HEIGHT = 300;
     private static final int FRAME_SIZE = 64;
     private static final int DATA_PER_FRAME = 60;
+
+    /** CC2510 application area: pages 2..30, loaded at 0x0800. */
+    public static final int MAX_FIRMWARE = 0x7400;
+
+    private static final int FORMAT_IMAGE = 1;
+    private static final int FORMAT_FIRMWARE = 3;
 
     private static final int FRAME_BEGIN = 0x01;
     private static final int FRAME_DATA = 0x02;
@@ -141,28 +147,38 @@ public final class ImagotagGL340 implements EinkDevice {
         return out.toByteArray();
     }
 
-    /** BEGIN, one DATA frame per 60 stream bytes, and END - all 64 bytes. */
+    /** BEGIN, DATA frames for the PackBits stream and END - for an image payload. */
     public static List<byte[]> frames(byte[] payload) {
+        return frames(payload, WIDTH, HEIGHT, FORMAT_IMAGE, 0);
+    }
+
+    /** Frames for a raw CC2510 application binary (loaded at 0x0800). */
+    public static List<byte[]> firmwareFrames(byte[] firmware) {
+        return frames(firmware, 0, 0, FORMAT_FIRMWARE, crc16(firmware));
+    }
+
+    private static List<byte[]> frames(byte[] payload, int width, int height,
+                                       int format, int crc) {
         byte[] stream = packBits(payload);
         List<byte[]> frames = new ArrayList<>();
-        frames.add(begin(payload.length));
+        frames.add(begin(width, height, format, payload.length));
         for (int offset = 0, seq = 0; offset < stream.length; offset += DATA_PER_FRAME, seq++) {
             int length = Math.min(DATA_PER_FRAME, stream.length - offset);
             frames.add(data(seq, stream, offset, length));
         }
-        frames.add(end());
+        frames.add(end(crc));
         return frames;
     }
 
-    private static byte[] begin(int length) {
+    private static byte[] begin(int width, int height, int format, int length) {
         byte[] frame = new byte[FRAME_SIZE];
         frame[0] = FRAME_BEGIN;
         frame[1] = 0x01; // protocol version
-        frame[2] = (byte) WIDTH;
-        frame[3] = (byte) (WIDTH >> 8);
-        frame[4] = (byte) HEIGHT;
-        frame[5] = (byte) (HEIGHT >> 8);
-        frame[6] = 1; // format 1 = PackBits; length is the decoded size
+        frame[2] = (byte) width;
+        frame[3] = (byte) (width >> 8);
+        frame[4] = (byte) height;
+        frame[5] = (byte) (height >> 8);
+        frame[6] = (byte) format;
         frame[7] = (byte) length;
         frame[8] = (byte) (length >> 8);
         frame[9] = (byte) (length >> 16);
@@ -180,16 +196,49 @@ public final class ImagotagGL340 implements EinkDevice {
         return frame;
     }
 
-    private static byte[] end() {
+    private static byte[] end(int crc) {
         byte[] frame = new byte[FRAME_SIZE];
         frame[0] = FRAME_END;
-        // Bytes 1..2 are a CRC-16 for firmware updates only, so they stay zero.
+        frame[1] = (byte) crc;
+        frame[2] = (byte) (crc >> 8);
         return frame;
+    }
+
+    /** CC2510 hardware CRC-16 (poly 0x8005, init 0xFFFF, MSB-first), for OTA binaries. */
+    public static int crc16(byte[] data) {
+        int crc = 0xFFFF;
+        for (byte value : data) {
+            crc ^= (value & 0xFF) << 8;
+            for (int bit = 0; bit < 8; bit++) {
+                crc = (crc & 0x8000) != 0
+                        ? ((crc << 1) ^ 0x8005) & 0xFFFF
+                        : (crc << 1) & 0xFFFF;
+            }
+        }
+        return crc;
     }
 
     @Override
     public void send(Link link, EinkImage image, TransferListener listener) throws IOException {
-        List<byte[]> frames = frames(encode(image));
+        transfer(link, frames(encode(image)), listener);
+    }
+
+    @Override
+    public int maxFirmwareSize() {
+        return MAX_FIRMWARE;
+    }
+
+    @Override
+    public void sendFirmware(Link link, byte[] firmware, TransferListener listener)
+            throws IOException {
+        if (firmware.length == 0 || firmware.length > MAX_FIRMWARE) {
+            throw new IOException("Firmware must be 1.." + MAX_FIRMWARE + " bytes");
+        }
+        transfer(link, firmwareFrames(firmware), listener);
+    }
+
+    private void transfer(Link link, List<byte[]> frames, TransferListener listener)
+            throws IOException {
         waitReady(link);
         for (int i = 0; i < frames.size(); i++) {
             writeFrame(link, frames.get(i));
