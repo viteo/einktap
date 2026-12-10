@@ -7,6 +7,7 @@ import com.example.einktap.image.EinkImage;
 import com.example.einktap.image.Palette;
 import com.example.einktap.transport.IsoDepLink;
 import com.example.einktap.transport.Link;
+import com.example.einktap.util.Util;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -123,7 +124,7 @@ public final class VidabaySnap implements EinkDevice {
         }
         // The vendor app pauses briefly before polling; without it the tag
         // drops the link when it answers a long refresh.
-        sleep(100);
+        Util.sleep(100);
         waitRefresh(link, token);
         if (listener != null) {
             listener.onProgress(100, "Done");
@@ -211,7 +212,7 @@ public final class VidabaySnap implements EinkDevice {
                 throw new IOException("Display reported a refresh error");
             }
             // A brief answer without a status: the tag is there, ask again.
-            sleep(POLL_INTERVAL);
+            Util.sleep(POLL_INTERVAL);
         }
         throw new IOException("Display is not refreshing - move the phone on the tag and try again");
     }
@@ -261,13 +262,5 @@ public final class VidabaySnap implements EinkDevice {
 
     private static int u16(byte[] data, int offset) {
         return (data[offset] & 0xFF) << 8 | (data[offset + 1] & 0xFF);
-    }
-
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

@@ -3,6 +3,13 @@ PKG_NAME     := com.example.einktap
 MIN_SDK      := 29
 TARGET_SDK   := 35
 
+# Version comes from git: the short commit hash names the build, and the
+# commit count keeps versionCode increasing on every commit.
+VERSION_NAME := $(shell git rev-parse --short HEAD 2>/dev/null)
+VERSION_CODE := $(shell git rev-list --count HEAD 2>/dev/null)
+VERSION_NAME := $(if $(VERSION_NAME),$(VERSION_NAME),0.0.0)
+VERSION_CODE := $(if $(VERSION_CODE),$(VERSION_CODE),1)
+
 # Pinned standalone tool versions (see tools/LatestVersions.java or Google Maven / repository2-3.xml)
 # Maven index: https://dl.google.com/dl/android/maven2/com/android/tools/{build/aapt2,r8,build/apksig}/maven-metadata.xml
 # SDK index:   https://dl.google.com/android/repository/repository2-3.xml
@@ -41,9 +48,11 @@ REPO_BASE    := https://dl.google.com/android/repository
 
 JAVA_SRCS    := $(wildcard $(SRC_DIR)/*.java $(SRC_DIR)/*/*.java $(SRC_DIR)/*/*/*.java)
 
-.PHONY: all fetch install run clean distclean
+.PHONY: all fetch install run clean distclean FORCE
 
 all: $(OUT_APK)
+
+FORCE:
 
 fetch: $(AAPT2) $(R8_JAR) $(APKSIG_JAR) $(ANDROID_JAR)
 
@@ -73,10 +82,18 @@ $(KEYSTORE):
 		-storepass $(KEY_PASS) -keypass $(KEY_PASS) \
 		-dname "CN=Debug,O=MiniEpaper,C=US"
 
-$(BUILD_DIR)/base.apk: AndroidManifest.xml $(AAPT2) $(ANDROID_JAR)
+# Rewritten only when the version changes, so a plain `make` stays incremental
+# while a new commit or tag rebuilds the APK with the new version.
+$(BUILD_DIR)/version: FORCE
+	@mkdir -p $(BUILD_DIR)
+	@echo '$(VERSION_CODE) $(VERSION_NAME)' | cmp -s - $@ \
+		|| echo '$(VERSION_CODE) $(VERSION_NAME)' > $@
+
+$(BUILD_DIR)/base.apk: AndroidManifest.xml $(AAPT2) $(ANDROID_JAR) $(BUILD_DIR)/version
 	mkdir -p $(BUILD_DIR)
 	$(AAPT2) link -o $@ -I $(ANDROID_JAR) --manifest AndroidManifest.xml \
-		--min-sdk-version $(MIN_SDK) --target-sdk-version $(TARGET_SDK)
+		--min-sdk-version $(MIN_SDK) --target-sdk-version $(TARGET_SDK) \
+		--version-code $(VERSION_CODE) --version-name $(VERSION_NAME)
 
 $(BUILD_DIR)/classes.dex: $(JAVA_SRCS) $(R8_JAR) $(ANDROID_JAR)
 	rm -rf $(BUILD_DIR)/classes

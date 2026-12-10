@@ -6,6 +6,7 @@ import android.nfc.tech.NfcA;
 import com.example.einktap.image.EinkImage;
 import com.example.einktap.transport.Link;
 import com.example.einktap.transport.NfcLink;
+import com.example.einktap.util.Util;
 
 import java.io.IOException;
 import java.util.Arrays;
@@ -59,21 +60,21 @@ public final class WaveshareNfcB implements EinkDevice {
     @Override
     public void send(Link link, EinkImage image, TransferListener listener) throws IOException {
         command(link, 0x0D);
-        sleep(10);
+        Util.sleep(10);
         command(link, 0x00);
-        sleep(10);
+        Util.sleep(10);
         command(link, 0x01);
-        sleep(10);
+        Util.sleep(10);
         command(link, 0x02);
-        sleep(100);
+        Util.sleep(100);
         command(link, 0x03);
-        sleep(100);
+        Util.sleep(100);
 
         writePlane(link, plane(image, WHITE), "white", 0, listener);
         command(link, 0x04);
-        sleep(30);
+        Util.sleep(30);
         writePlane(link, plane(image, RED), "red", 50, listener);
-        sleep(100);
+        Util.sleep(100);
         command(link, 0x06);
 
         if (listener != null) {
@@ -118,7 +119,7 @@ public final class WaveshareNfcB implements EinkDevice {
                 listener.onProgress(progressBase + i * 50 / packets,
                         "Writing " + name + " " + (i + 1) + "/" + packets);
             }
-            sleep(5);
+            Util.sleep(5);
         }
     }
 
@@ -135,23 +136,15 @@ public final class WaveshareNfcB implements EinkDevice {
 
     /** Polls until the panel reports that the refresh is done; it takes a few seconds. */
     private static void waitRefresh(Link link) throws IOException {
-        sleep(1000);
+        Util.sleep(1000);
         long deadline = System.currentTimeMillis() + 30000;
         while (System.currentTimeMillis() < deadline) {
             byte[] answer = link.transceive(new byte[]{(byte) COMMAND, 0x08});
             if (answer.length >= 2 && answer[0] == (byte) STATUS_DONE && answer[1] == STATUS_OK) {
                 return;
             }
-            sleep(500);
+            Util.sleep(500);
         }
         throw new IOException("Refresh timed out");
-    }
-
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

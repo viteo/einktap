@@ -7,6 +7,7 @@ import com.example.einktap.image.EinkImage;
 import com.example.einktap.image.Palette;
 import com.example.einktap.transport.Link;
 import com.example.einktap.transport.NfcLink;
+import com.example.einktap.util.Util;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -67,18 +68,7 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
     @Override
     public String tagInfo(Link link) throws IOException {
         byte[] session = readSession(link);
-        return "NTAG session " + hex(session) + "\n" + describeSession(session);
-    }
-
-    private static String hex(byte[] bytes) {
-        StringBuilder text = new StringBuilder();
-        for (byte b : bytes) {
-            if (text.length() > 0) {
-                text.append(':');
-            }
-            text.append(String.format("%02X", b & 0xFF));
-        }
-        return text.toString();
+        return "NTAG session " + Util.hex(session) + "\n" + describeSession(session);
     }
 
     /** Short human-readable form of {@link #readSession}. */
@@ -274,7 +264,7 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
                 return; // rebooted or gone; the payload was already delivered
             }
             checkError(session);
-            sleep(100);
+            Util.sleep(100);
         }
     }
 
@@ -296,7 +286,7 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
             if ((session[0] & 0x40) != 0 && session[1] == XS_READY) {
                 return;
             }
-            sleep(50);
+            Util.sleep(50);
         }
         throw new IOException("Label not ready");
     }
@@ -309,7 +299,7 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
             if ((session[6] & 0x10) == 0) {
                 return;
             }
-            sleep(50);
+            Util.sleep(50);
         }
         throw new IOException("Label stopped responding");
     }
@@ -318,14 +308,6 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
         int status = session[1];
         if (status >= 0xE1 && status <= 0xE5) {
             throw new IOException("Label error 0x" + String.format("%02X", status));
-        }
-    }
-
-    private static void sleep(long millis) {
-        try {
-            Thread.sleep(millis);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
         }
     }
 }

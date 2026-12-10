@@ -46,6 +46,7 @@ import com.example.einktap.image.Dither;
 import com.example.einktap.image.EinkImage;
 import com.example.einktap.image.ImageLoader;
 import com.example.einktap.transport.Link;
+import com.example.einktap.util.Util;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -462,7 +463,7 @@ public class MainActivity extends Activity {
     }
 
     private void sendImage(Tag tag) {
-        StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
+        StringBuilder message = new StringBuilder("Tag " + Util.hex(tag.getId()));
         EinkImage image = pendingImage;
         pendingImage = null;
         try (Link link = device.open(tag)) {
@@ -483,7 +484,7 @@ public class MainActivity extends Activity {
     private void sendText(Tag tag) {
         String text = pendingText;
         pendingText = null;
-        StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
+        StringBuilder message = new StringBuilder("Tag " + Util.hex(tag.getId()));
         try (Ndef ndef = Ndef.get(tag)) {
             if (ndef == null) {
                 message.append("\nThis tag has no NDEF support");
@@ -500,7 +501,7 @@ public class MainActivity extends Activity {
 
     /** Flashes the armed firmware on the tag; runs on the NFC callback thread. */
     private void flashFirmware(Tag tag) {
-        StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
+        StringBuilder message = new StringBuilder("Tag " + Util.hex(tag.getId()));
         byte[] bytes = pendingFirmware;
         pendingFirmware = null; // one shot: never flash twice by accident
         try (Link link = device.open(tag)) {
@@ -518,7 +519,7 @@ public class MainActivity extends Activity {
     }
 
     private void tagInfo(Tag tag) {
-        StringBuilder message = new StringBuilder("Tag " + toHex(tag.getId()));
+        StringBuilder message = new StringBuilder("Tag " + Util.hex(tag.getId()));
         message.append('\n').append(techNames(tag));
         try (Link link = device.open(tag)) {
             if (link == null) {
@@ -650,16 +651,5 @@ public class MainActivity extends Activity {
             tech.append(name.substring(name.lastIndexOf('.') + 1));
         }
         return tech.toString();
-    }
-
-    private static String toHex(byte[] bytes) {
-        StringBuilder hex = new StringBuilder();
-        for (byte b : bytes) {
-            if (hex.length() > 0) {
-                hex.append(':');
-            }
-            hex.append(String.format("%02X", b & 0xFF));
-        }
-        return hex.toString();
     }
 }
