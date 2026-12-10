@@ -24,9 +24,11 @@ public final class CropView extends View {
     private final GestureDetector panDetector;
 
     private Bitmap bitmap;
+    private Bitmap result; // the dithered viewport, shown until the next touch
     private int aspectWidth;
     private int aspectHeight;
     private boolean initialized; // the matrix holds a valid fit for the current bitmap
+    private Runnable onUpdate;   // the viewport changed (size, aspect or image)
 
     public CropView(Context context) {
         super(context);
@@ -66,17 +68,27 @@ public final class CropView extends View {
         update();
     }
 
-    /** Empties the crop surface. */
-    public void clear() {
-        bitmap = null;
-        initialized = false;
+    /** Shows the dithered viewport instead of the source image (null: source again). */
+    public void setResult(Bitmap result) {
+        this.result = result;
         invalidate();
+    }
+
+    /** Runs after the viewport was re-laid out or the image changed. */
+    public void setOnUpdate(Runnable onUpdate) {
+        this.onUpdate = onUpdate;
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
+        RectF old = new RectF(viewport);
         layoutViewport();
+        if (initialized && !old.isEmpty()) {
+            // keep the visible centre when the view just resizes (keyboard, tabs)
+            matrix.postTranslate(viewport.centerX() - old.centerX(),
+                    viewport.centerY() - old.centerY());
+        }
         update();
     }
 
@@ -87,6 +99,9 @@ public final class CropView extends View {
             invalidate();
         } else {
             reset();
+        }
+        if (onUpdate != null) {
+            onUpdate.run();
         }
     }
 
@@ -174,7 +189,11 @@ public final class CropView extends View {
         canvas.save();
         canvas.clipRect(viewport);
         canvas.drawColor(0xFFFFFFFF); // letterbox matches what gets sent
-        canvas.drawBitmap(bitmap, matrix, paint);
+        if (result != null) {
+            canvas.drawBitmap(result, null, viewport, paint);
+        } else {
+            canvas.drawBitmap(bitmap, matrix, paint);
+        }
         canvas.restore();
         canvas.drawRect(0, 0, getWidth(), viewport.top, dim);
         canvas.drawRect(0, viewport.bottom, getWidth(), getHeight(), dim);
@@ -191,6 +210,9 @@ public final class CropView extends View {
 
     /** Renders the viewport at panel resolution; letterboxed areas become white. */
     public Bitmap crop() {
+        if (bitmap == null || viewport.isEmpty()) {
+            return null;
+        }
         Bitmap out = Bitmap.createBitmap(aspectWidth, aspectHeight, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(out);
         canvas.drawColor(0xFFFFFFFF);

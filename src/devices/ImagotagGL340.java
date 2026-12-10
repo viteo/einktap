@@ -20,7 +20,7 @@ import java.util.List;
  * <p>Images are sent over the NTAG SRAM pass-through as 64-byte frames
  * (BEGIN, DATA..., END). See the firmware's PROTOCOL.md.
  */
-public final class ImagotagGL340 implements EinkDevice, OtaDevice {
+public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
     private static final DeviceProfile PROFILE =
             new DeviceProfile("Imagotag GL340", 400, 300, Palette.BWR);
 
@@ -40,7 +40,6 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice {
     private static final int FRAME_END = 0x03;
 
     private static final int XS_READY = 0x01;
-    private static final int XS_DONE = 0xA0;
 
     private static final int BLACK = 0xFF000000;
     private static final int RED = 0xFFFF0000;
@@ -229,6 +228,11 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice {
     }
 
     @Override
+    public String markupHint() {
+        return "# title, - list item, ! red line, ~ pixel font";
+    }
+
+    @Override
     public void sendFirmware(Link link, byte[] firmware, TransferListener listener)
             throws IOException {
         if (firmware.length == 0 || firmware.length > MAX_FIRMWARE) {
@@ -248,9 +252,29 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice {
                         "Writing " + (i + 1) + "/" + frames.size());
             }
         }
-        waitDone(link);
+        // The whole payload arrived; the label may power off or reboot now, so
+        // there is nothing more to confirm - only a mailbox error still fails.
+        confirm(link);
         if (listener != null) {
-            listener.onProgress(100, "Done");
+            listener.onProgress(100, "Sent");
+        }
+    }
+
+    /**
+     * Best-effort error check after the last frame: the label may power off or
+     * reboot at any moment, so only a mailbox error still fails the transfer.
+     */
+    private void confirm(Link link) throws IOException {
+        long deadline = System.currentTimeMillis() + 1000;
+        while (System.currentTimeMillis() < deadline) {
+            byte[] session;
+            try {
+                session = readSession(link);
+            } catch (IOException e) {
+                return; // rebooted or gone; the payload was already delivered
+            }
+            checkError(session);
+            sleep(100);
         }
     }
 
@@ -269,8 +293,7 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice {
         while (System.currentTimeMillis() < deadline) {
             byte[] session = readSession(link);
             checkError(session);
-            if ((session[0] & 0x40) != 0
-                    && (session[1] == XS_READY || session[1] == XS_DONE)) {
+            if ((session[0] & 0x40) != 0 && session[1] == XS_READY) {
                 return;
             }
             sleep(50);
@@ -289,19 +312,6 @@ public final class ImagotagGL340 implements EinkDevice, OtaDevice {
             sleep(50);
         }
         throw new IOException("Label stopped responding");
-    }
-
-    private void waitDone(Link link) throws IOException {
-        long deadline = System.currentTimeMillis() + 15000;
-        while (System.currentTimeMillis() < deadline) {
-            byte[] session = readSession(link);
-            checkError(session);
-            if (session[1] == XS_DONE) {
-                return;
-            }
-            sleep(100);
-        }
-        throw new IOException("Image verification timed out");
     }
 
     private static void checkError(byte[] session) throws IOException {
