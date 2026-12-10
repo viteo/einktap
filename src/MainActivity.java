@@ -51,6 +51,8 @@ import com.example.einktap.util.Util;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MainActivity extends Activity {
@@ -94,6 +96,7 @@ public class MainActivity extends Activity {
     private EinkImage pendingImage;
     private String pendingText;
     private final AtomicBoolean busy = new AtomicBoolean();
+    private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile long labelReadyAt; // the label needs a moment to reboot or refresh
 
     @Override
@@ -376,6 +379,12 @@ public class MainActivity extends Activity {
         nfc.disableReaderMode(this);
     }
 
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        worker.shutdownNow();
+    }
+
     // ---- sending ---------------------------------------------------------------
 
     private void armImage() {
@@ -562,19 +571,27 @@ public class MainActivity extends Activity {
 
     private void openImage(Uri uri) {
         disarm();
-        try {
-            // 4x headroom so a zoomed-in crop still fills the panel with detail.
-            Bitmap decoded = ImageLoader.load(getContentResolver(), uri,
-                    device.profile().width() * 4, device.profile().height() * 4);
-            if (decoded == null) {
-                status.setText("Could not read the image");
-                return;
+        // 4x headroom so a zoomed-in crop still fills the panel with detail.
+        int width = device.profile().width() * 4;
+        int height = device.profile().height() * 4;
+        // Decoding a photo can take a while; keep the UI responsive.
+        worker.execute(() -> {
+            try {
+                Bitmap decoded = ImageLoader.load(getContentResolver(), uri, width, height);
+                runOnUiThread(() -> {
+                    if (decoded == null) {
+                        status.setText("Could not read the image");
+                    } else {
+                        source = decoded;
+                        cropView.setBitmap(source, device.profile().width(),
+                                device.profile().height());
+                    }
+                });
+            } catch (IOException e) {
+                runOnUiThread(() ->
+                        status.setText("Could not read the image: " + e.getMessage()));
             }
-            source = decoded;
-            cropView.setBitmap(source, device.profile().width(), device.profile().height());
-        } catch (IOException e) {
-            status.setText("Could not read the image: " + e.getMessage());
-        }
+        });
     }
 
     // ---- firmware ----------------------------------------------------------------

@@ -6,9 +6,11 @@
     <uses-feature android:name="android.hardware.nfc" android:required="true" />
 
     <application android:label="einktap"
+        android:icon="@android:drawable/ic_menu_set_as"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
         <activity
             android:name=".MainActivity"
+            android:configChanges="orientation|screenSize"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
             <intent-filter>

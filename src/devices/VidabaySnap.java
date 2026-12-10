@@ -170,6 +170,7 @@ public final class VidabaySnap implements EinkDevice {
         return chunks;
     }
 
+    /** Header, the chunk, and one trailing 0x00 the tag expects after it. */
     private static byte[] chunkPayload(int index, byte[] chunk) {
         byte[] payload = new byte[6 + chunk.length + 1];
         payload[0] = 0x00;
