@@ -25,8 +25,8 @@ The Send button only *arms* the transfer: the next tag you touch gets the data, 
 
 | Device | Resolution | Palette | NFC |
 | - | - | - | - |
-| [Vusion 4.2 GL340](https://github.com/viteo/V42-GL340-fw) | 400x300 | BWR | NFC-A |
 | [VidaBay Snap](https://vidabay.net/) | 400x400 | BWRY | ISO-DEP |
+| [Vusion 4.2 GL340](https://github.com/viteo/V42-GL340-fw) | 400x300 | BWR | NFC-A |
 | [Waveshare 1.54 B](https://www.waveshare.com/wiki/1.54inch_NFC-Powered_e-Paper_(BB)) | 200x200 | BWR | NFC-A |
 
 ## Building

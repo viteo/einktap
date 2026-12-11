@@ -52,6 +52,8 @@ import com.example.einktap.util.Util;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -64,11 +66,11 @@ public class MainActivity extends Activity {
     private static final int TAB_IMAGE = 1;
     private static final int TAB_TEXT = 2;
 
-    // The devices we support; the device view picks one.
+    // The devices we support, alphabetically by profile name; the device view picks one.
     private final EinkDevice[] devices = {
+            new VidabaySnap(),
             new VusionGL340(),
             new WaveshareNfcB(WaveshareProfileB.NFC_1IN54),
-            new VidabaySnap(),
     };
     private EinkDevice device = devices[0];
 
@@ -106,6 +108,8 @@ public class MainActivity extends Activity {
         getActionBar().hide(); // the DayNight theme has an action bar; we don't need one
 
         prefs = getSharedPreferences("einktap", MODE_PRIVATE);
+        Arrays.sort(devices, Comparator.comparing(d -> d.profile().name(),
+                String.CASE_INSENSITIVE_ORDER));
         int deviceIndex = 0;
         String savedDevice = prefs.getString("device", null);
         for (int i = 0; i < devices.length; i++) {
