@@ -15,15 +15,15 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * SES-imagotag GL340 4.2" shelf label running the open CC2510 firmware:
+ * Vusion GL340 4.2" shelf label running the open CC2510 firmware:
  * 400x300, black/white/red, NXP NT3H2111 NFC front end.
  *
  * <p>Images are sent over the NTAG SRAM pass-through as 64-byte frames
  * (BEGIN, DATA..., END). See the firmware's PROTOCOL.md.
  */
-public final class ImagotagGL340 implements EinkDevice, OtaDevice, TextDevice {
+public final class VusionGL340 implements EinkDevice, OtaDevice, TextDevice {
     private static final DeviceProfile PROFILE =
-            new DeviceProfile("Imagotag GL340", 400, 300, Palette.BWR);
+            new DeviceProfile("Vusion GL340", 400, 300, Palette.BWR);
 
     private static final int WIDTH = 400;
     private static final int HEIGHT = 300;
