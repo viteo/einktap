@@ -3,13 +3,6 @@ PKG_NAME     := com.example.einktap
 MIN_SDK      := 29
 TARGET_SDK   := 35
 
-# Version comes from git: the short commit hash names the build, and the
-# commit count keeps versionCode increasing on every commit.
-VERSION_NAME := $(shell git rev-parse --short HEAD 2>/dev/null)
-VERSION_CODE := $(shell git rev-list --count HEAD 2>/dev/null)
-VERSION_NAME := $(if $(VERSION_NAME),$(VERSION_NAME),0.0.0)
-VERSION_CODE := $(if $(VERSION_CODE),$(VERSION_CODE),1)
-
 # Pinned standalone tool versions (see tools/LatestVersions.java or Google Maven / repository2-3.xml)
 # Maven index: https://dl.google.com/dl/android/maven2/com/android/tools/{build/aapt2,r8,build/apksig}/maven-metadata.xml
 # SDK index:   https://dl.google.com/android/repository/repository2-3.xml
@@ -45,6 +38,13 @@ ANDROID_JAR  := $(TOOLS_DIR)/android.jar
 
 MAVEN_BASE   := https://dl.google.com/dl/android/maven2
 REPO_BASE    := https://dl.google.com/android/repository
+
+# Version comes from git: the short commit hash names the build, and the
+# commit count keeps versionCode increasing on every commit.
+VERSION_NAME := $(shell git rev-parse --short HEAD 2>/dev/null)
+VERSION_CODE := $(shell git rev-list --count HEAD 2>/dev/null)
+VERSION_NAME := $(if $(VERSION_NAME),$(VERSION_NAME),0.0.0)
+VERSION_CODE := $(if $(VERSION_CODE),$(VERSION_CODE),1)
 
 JAVA_SRCS    := $(wildcard $(SRC_DIR)/*.java $(SRC_DIR)/*/*.java $(SRC_DIR)/*/*/*.java)
 

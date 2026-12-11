@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
+import android.content.res.TypedArray;
 import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.Typeface;
@@ -269,9 +270,13 @@ public class MainActivity extends Activity {
                     ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
 
-        tabs[TAB_DEVICE] = tab("Device", TAB_DEVICE);
-        tabs[TAB_IMAGE] = tab("Image", TAB_IMAGE);
-        tabs[TAB_TEXT] = tab("Text", TAB_TEXT);
+        TypedArray tabStyleAttr = obtainStyledAttributes(
+                new int[]{android.R.attr.buttonStyleInset});
+        int tabStyle = tabStyleAttr.getResourceId(0, 0);
+        tabStyleAttr.recycle();
+        tabs[TAB_DEVICE] = tab("Device", TAB_DEVICE, tabStyle);
+        tabs[TAB_IMAGE] = tab("Image", TAB_IMAGE, tabStyle);
+        tabs[TAB_TEXT] = tab("Text", TAB_TEXT, tabStyle);
         LinearLayout tabBar = new LinearLayout(this);
         tabBar.setOrientation(LinearLayout.HORIZONTAL);
         tabBar.setPadding(gap, gap, gap, 0);
@@ -297,8 +302,10 @@ public class MainActivity extends Activity {
         switchTo(TAB_IMAGE);
     }
 
-    private Button tab(String text, int id) {
-        Button button = new Button(this);
+    private Button tab(String text, int id, int style) {
+        Button button = new Button(this, null, 0, style);
+        button.setAllCaps(false);
+        button.setTextColor(0xFF000000);
         button.setText(text);
         button.setOnClickListener(v -> switchTo(id));
         return button;
