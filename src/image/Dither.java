@@ -97,9 +97,9 @@ public final class Dither {
             for (int x = 0; x < width; x++) {
                 int i = y * width + x;
                 int bias = Math.round((matrix[y & 7][x & 7] + 0.5f) / 64 * 255 - 127.5f);
-                int r = clamp(((rgb[i] >> 16) & 0xFF) + bias);
-                int g = clamp(((rgb[i] >> 8) & 0xFF) + bias);
-                int b = clamp((rgb[i] & 0xFF) + bias);
+                int r = (int) clamp(((rgb[i] >> 16) & 0xFF) + bias);
+                int g = (int) clamp(((rgb[i] >> 8) & 0xFF) + bias);
+                int b = (int) clamp((rgb[i] & 0xFF) + bias);
                 result[i] = palette.nearest(0xFF000000 | (r << 16) | (g << 8) | b);
             }
         }
@@ -124,13 +124,16 @@ public final class Dither {
         for (int y = 0; y < height; y++) {
             for (int x = 0; x < width; x++) {
                 int i = y * width + x;
-                int nearest = palette.nearest(argb(r[i], g[i], b[i]));
+                int vr = Math.round(clamp(r[i]));
+                int vg = Math.round(clamp(g[i]));
+                int vb = Math.round(clamp(b[i]));
+                int nearest = palette.nearest(0xFF000000 | (vr << 16) | (vg << 8) | vb);
                 result[i] = nearest;
 
                 int color = palette.colors[nearest];
-                float er = r[i] - ((color >> 16) & 0xFF);
-                float eg = g[i] - ((color >> 8) & 0xFF);
-                float eb = b[i] - (color & 0xFF);
+                float er = vr - ((color >> 16) & 0xFF);
+                float eg = vg - ((color >> 8) & 0xFF);
+                float eb = vb - (color & 0xFF);
 
                 for (int k = 0; k < kernel.length; k += 3) {
                     int nx = x + kernel[k];
@@ -140,21 +143,16 @@ public final class Dither {
                     }
                     int n = ny * width + nx;
                     float weight = (float) kernel[k + 2] / divisor;
-                    r[n] += er * weight;
-                    g[n] += eg * weight;
-                    b[n] += eb * weight;
+                    r[n] = clamp(r[n] + er * weight);
+                    g[n] = clamp(g[n] + eg * weight);
+                    b[n] = clamp(b[n] + eb * weight);
                 }
             }
         }
     }
 
-    /** Clamped opaque ARGB from the float channels. */
-    private static int argb(float r, float g, float b) {
-        return 0xFF000000 | (clamp(Math.round(r)) << 16) | (clamp(Math.round(g)) << 8)
-                | clamp(Math.round(b));
-    }
-
-    private static int clamp(int value) {
+    /** Keeps a channel inside the range the palette can express. */
+    private static float clamp(float value) {
         return Math.max(0, Math.min(255, value));
     }
 
