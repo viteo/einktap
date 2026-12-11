@@ -31,10 +31,10 @@ else
   AAPT2_OS   := linux
 endif
 
-AAPT2        := $(TOOLS_DIR)/aapt2$(EXE)
-R8_JAR       := $(TOOLS_DIR)/r8.jar
-APKSIG_JAR   := $(TOOLS_DIR)/apksig.jar
-ANDROID_JAR  := $(TOOLS_DIR)/android.jar
+AAPT2        ?= $(TOOLS_DIR)/aapt2$(EXE)
+R8_JAR       ?= $(TOOLS_DIR)/r8.jar
+APKSIG_JAR   ?= $(TOOLS_DIR)/apksig.jar
+ANDROID_JAR  ?= $(TOOLS_DIR)/android.jar
 
 MAVEN_BASE   := https://dl.google.com/dl/android/maven2
 REPO_BASE    := https://dl.google.com/android/repository
